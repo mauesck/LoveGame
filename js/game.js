@@ -11,6 +11,7 @@ class MainScene extends Phaser.Scene {
 
         // 🖼️ Imagens
         this.load.image('bg', 'assets/img/bg.png');
+        this.load.video('bgvideo', 'assets/img/bg.mp4', 'canplaythrough', false, true);
         this.load.image('player', 'assets/img/player.png');
         this.load.image('carta', 'assets/img/carta.png');
         this.load.image('obstaculo', 'assets/img/obstaculo.png');
@@ -19,21 +20,55 @@ class MainScene extends Phaser.Scene {
     create() {
         const { width, height } = this.scale;
 
-        // 🔹 Fundo
+        // 🔹 Fundo ESTÁTICO sempre preenchendo a tela
         const bg = this.add.image(width / 2, height / 2, 'bg');
         bg.setDisplaySize(width, height);
+        bg.setDepth(-11);
 
-        // Estado do jogo
+        // Flag de controle pra não iniciar o jogo duas vezes
+        this.jogoIniciado = false;
+
+        // 🔹 Se tiver vídeo, espera ele ficar pronto pra iniciar o jogo
+        if (this.cache.video && this.cache.video.exists('bgvideo')) {
+            const video = this.add.video(width / 2, height / 2, 'bgvideo');
+            video.setDepth(-10);
+            video.setLoop(true);
+            video.setAlpha(0);
+            video.play(true);
+
+            video.on('playing', () => {
+                video.setDisplaySize(width, height);
+
+                // Fade-in suave opcional
+                this.tweens.add({
+                    targets: video,
+                    alpha: 1,
+                    duration: 400
+                });
+
+                // 🔥 Só agora o jogo começa de verdade
+                this.iniciarJogo();
+            });
+        } else {
+            console.warn('Vídeo "bgvideo" não carregado. Iniciando jogo com fundo estático.');
+            // Sem vídeo? Começa o jogo direto
+            this.iniciarJogo();
+        }
+    }
+
+    iniciarJogo() {
+        if (this.jogoIniciado) return; // garante que só entra uma vez
+        this.jogoIniciado = true;
+
+        const { width, height } = this.scale;
+
+        // 🔹 Estado do jogo
         this.vidas = 3;
         this.cartasColetadas = 0;
         this.metaCartas = 10;
         this.gameOver = false;
         this.vitoria = false;
-
-        // último X onde caiu uma carta
         this.ultimoXCarta = null;
-
-        // 👇 novo: controlar se a última foi carta
         this.ultimaFoiCarta = false;
 
         // 🔊 Música de fundo
@@ -44,7 +79,7 @@ class MainScene extends Phaser.Scene {
             console.warn('Áudio "bgm" não carregado. Jogo seguirá sem música.');
         }
 
-        // 🔊 SFX (coleta e dano)
+        // 🔊 SFX
         this.sfxCollect = this.cache.audio.exists('s_collect')
             ? this.sound.add('s_collect', { volume: 0.7 })
             : null;
@@ -53,7 +88,7 @@ class MainScene extends Phaser.Scene {
             ? this.sound.add('s_hit', { volume: 0.8 })
             : null;
 
-        // 🔹 Chão invisível para colisão
+        // 🔹 Chão invisível
         this.ground = this.add.rectangle(width / 2, height - 40, width, 80, 0xffffff, 0);
         this.physics.add.existing(this.ground, true);
 
@@ -61,30 +96,26 @@ class MainScene extends Phaser.Scene {
         this.player = this.physics.add.image(width / 2, height - 120, 'player');
         this.player.setCollideWorldBounds(true);
         this.physics.add.collider(this.player, this.ground);
-
-        // Ajuste de hitbox (opcional)
         this.player.body.setSize(this.player.width * 0.6, this.player.height * 0.8, true);
 
-        // Controles
+        // 🔹 Controles PC
         this.cursors = this.input.keyboard.createCursorKeys();
         this.playerSpeed = 300;
 
-        // 🔹 Flags para controle mobile (toque)
+        // 🔹 Controles Mobile
         this.movingLeft = false;
         this.movingRight = false;
-
-        // 🔹 Áreas de toque (mobile) - esquerda e direita
         this.createTouchControls(width, height);
 
-        // Grupos
+        // 🔹 Grupos
         this.cartas = this.physics.add.group();
         this.obstaculos = this.physics.add.group();
 
-        // Overlaps
+        // 🔹 Overlaps
         this.physics.add.overlap(this.player, this.cartas, this.pegarCarta, null, this);
         this.physics.add.overlap(this.player, this.obstaculos, this.levarDano, null, this);
 
-        // Timer de spawn (dificuldade ajustada)
+        // 🔹 Timer de spawn
         this.spawnTimer = this.time.addEvent({
             delay: 700,
             callback: this.spawnObjeto,
@@ -92,7 +123,7 @@ class MainScene extends Phaser.Scene {
             loop: true
         });
 
-        // HUD com fonte bonita
+        // 🔹 HUD
         this.textVidas = this.add.text(20, 20, '', {
             fontFamily: 'Poppins',
             fontSize: '22px',
@@ -346,10 +377,14 @@ class MainScene extends Phaser.Scene {
     }
 
     update(time, delta) {
+
+        // 🔹 Garantir que só atualiza depois do vídeo iniciar o jogo
+        if (!this.jogoIniciado || !this.player || !this.player.body) {
+            return;
+        }
+
         const body = this.player.body;
         const { height } = this.scale;
-
-        if (!body) return;
 
         if (this.gameOver || this.vitoria) {
             body.setVelocityX(0);
@@ -358,31 +393,28 @@ class MainScene extends Phaser.Scene {
 
         body.setVelocityX(0);
 
-        // 🔹 Input combinado: PC (setas) + Mobile (toque)
+        // 🔹 Input combinado: PC + mobile
         const moveLeft = this.cursors.left.isDown || this.movingLeft;
         const moveRight = this.cursors.right.isDown || this.movingRight;
 
         if (moveLeft && !moveRight) {
             body.setVelocityX(-this.playerSpeed);
-            this.player.setFlipX(true); // vira pra esquerda
+            this.player.setFlipX(true);
         } else if (moveRight && !moveLeft) {
             body.setVelocityX(this.playerSpeed);
-            this.player.setFlipX(false); // vira pra direita
+            this.player.setFlipX(false);
         }
 
-        // Limpa fora da tela
+        // 🔹 Remove objetos fora da tela
         this.cartas.getChildren().forEach(carta => {
-            if (carta.y > height + 60) {
-                carta.destroy();
-            }
+            if (carta.y > height + 60) carta.destroy();
         });
 
         this.obstaculos.getChildren().forEach(obst => {
-            if (obst.y > height + 60) {
-                obst.destroy();
-            }
+            if (obst.y > height + 60) obst.destroy();
         });
     }
+
 }
 
 // Config
